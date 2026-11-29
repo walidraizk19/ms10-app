@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>MS10 فحص التحميل</title>
+<style>
+  html, body { background: #080B12; margin: 0; }
+  body { color: #F2F4F8; font-family: -apple-system, "Segoe UI", Tahoma, sans-serif; padding: 24px 18px 40px; }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  .sub { color: #9AA3B5; font-size: 13px; margin-bottom: 20px; }
+  .row { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; font-size: 14px; }
+  .row .name { font-weight: 600; }
+  .row .detail { color: #9AA3B5; font-size: 12px; margin-top: 4px; direction: ltr; text-align: right; }
+  .ok { border-color: #2DD4A7; }
+  .ok .name::after { content: " ✓"; color: #2DD4A7; }
+  .bad { border-color: #F87171; }
+  .bad .name::after { content: " ✗"; color: #F87171; }
+  .run .name::after { content: " …"; color: #22D3EE; }
+  button { width: 100%; padding: 14px; border: 0; border-radius: 14px; background: #7C5CFF; color: #fff; font-size: 16px; font-weight: 600; margin-top: 10px; }
+  #report { white-space: pre-wrap; word-break: break-all; font-size: 11px; color: #9AA3B5; margin-top: 14px; direction: ltr; text-align: left; }
+</style>
+</head>
+<body>
+<h1>فحص تحميل MS10</h1>
+<div class="sub">الصفحة دي بتجرب تحميل كل ملف لوحده. ابعت سكرين شوت منها.</div>
+<div id="rows"></div>
+<button id="copyBtn" onclick="copyReport()">نسخ التقرير</button>
+<div id="report"></div>
+<script>
+var lines = [];
+function row(id, name){ 
+  var d = document.createElement('div');
+  d.className = 'row run'; d.id = id;
+  d.innerHTML = '<div class="name"></div><div class="detail"></div>';
+  d.querySelector('.name').textContent = name;
+  document.getElementById('rows').appendChild(d);
+  return d;
+}
+function setRow(d, ok, detail){
+  d.className = 'row ' + (ok ? 'ok' : 'bad');
+  d.querySelector('.detail').textContent = detail;
+  lines.push(d.querySelector('.name').textContent + ' => ' + (ok ? 'PASS' : 'FAIL') + ' | ' + detail);
+}
+function fetchRow(id, name, url, withProgress){
+  var d = row(id, name);
+  return new Promise(function(resolve){
+    var t0 = Date.now();
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', url + (url.indexOf('?')>=0?'&':'?') + 't=' + t0, true);
+    xhr.responseType = 'blob';
+    xhr.onprogress = function(e){
+      if (withProgress && e.lengthComputable){
+        var pct = Math.round(e.loaded/e.total*100);
+        d.querySelector('.detail').textContent = pct + '% من ' + (e.total/1048576).toFixed(1) + 'MB';
+      }
+    };
+    xhr.onload = function(){
+      var secs = ((Date.now()-t0)/1000).toFixed(1);
+      var size = xhr.response ? xhr.response.size : 0;
+      var speed = size>0 && secs>0 ? ' (' + (size/1048576/secs).toFixed(2) + ' MB/s)' : '';
+      setRow(d, xhr.status>=200 && xhr.status<300, 'HTTP ' + xhr.status + ' | ' + (size/1048576).toFixed(2) + 'MB في ' + secs + 'ث' + speed);
+      resolve();
+    };
+    function bad(why){ setRow(d, false, why + ' بعد ' + ((Date.now()-t0)/1000).toFixed(1) + 'ث'); resolve(); }
+    xhr.onerror = function(){ bad('خطأ شبكة'); };
+    xhr.ontimeout = function(){ bad('انتهت المهلة'); };
+    xhr.timeout = 90000;
+    try { xhr.send(); } catch(e){ bad('استثناء: ' + e.message); }
+  });
+}
+function wasmTest(){
+  var d = row('wasm', 'دعم WebAssembly في المتصفح');
+  try {
+    // minimal valid wasm module bytes
+    var bytes = new Uint8Array([0,97,115,109,1,0,0,0]);
+    WebAssembly.compile(bytes).then(function(){
+      setRow(d, true, 'المتصفح يدعم WebAssembly');
+    }).catch(function(e){ setRow(d, false, 'compile failed: ' + e.message); });
+  } catch(e){ setRow(d, false, 'لا يدعم: ' + e.message); }
+}
+function uaRow(){
+  var d = row('ua', 'بيانات المتصفح');
+  setRow(d, true, navigator.userAgent);
+}
+async function run(){
+  var d0 = row('page', 'فتح صفحة الفحص نفسها');
+  setRow(d0, true, 'تمام - الصفحة وصلت واشتغلت');
+  uaRow();
+  await fetchRow('boot', 'ملف التشغيل (14KB)', 'flutter_bootstrap.js', false);
+  await fetchRow('app', 'ملف التطبيق (3.5MB)', 'main.dart.js', true);
+  await fetchRow('ckjs', 'ملف المحرك JS (87KB)', 'canvaskit/canvaskit.js', false);
+  await fetchRow('ckwasm', 'ملف المحرك WASM (7.3MB)', 'canvaskit/canvaskit.wasm', true);
+  wasmTest();
+  await fetchRow('api', 'السيرفر عبر الموقع', '/api/health', false);
+  await fetchRow('direct', 'السيرفر مباشرة (onrender)', 'https://ms10-server.onrender.com/api/health', false);
+  await gstaticRow();
+}
+function gstaticRow(){
+  var d = row('gstatic', 'خادم جوجل gstatic (اختياري)');
+  var t0 = Date.now();
+  return fetch('https://www.gstatic.com/generate_204?t=' + t0, {mode: 'no-cors', cache: 'no-store'})
+    .then(function(){ setRow(d, true, 'وصل في ' + ((Date.now()-t0)/1000).toFixed(1) + 'ث'); })
+    .catch(function(e){ setRow(d, false, 'خطأ شبكة بعد ' + ((Date.now()-t0)/1000).toFixed(1) + 'ث'); });
+}
+function copyReport(){
+  var text = 'MS10 check ' + new Date().toISOString() + '\n' + lines.join('\n');
+  var ta = document.createElement('textarea');
+  ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch(e){}
+  document.body.removeChild(ta);
+  document.getElementById('report').textContent = text;
+  document.getElementById('copyBtn').textContent = 'اتنسخ ✓';
+}
+run();
+</script>
+</body>
+</html>
