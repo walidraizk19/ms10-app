@@ -16,6 +16,10 @@ String messageKeyFor(Object error) {
   if (error is AppFailure) return error.messageKey;
   if (error is ApiException) {
     if (error.statusCode == 429) return 'serverBusy';
+    if (error.statusCode == 422 &&
+        error.message.toLowerCase().contains('private or needs a login')) {
+      return 'loginRequired';
+    }
     if (error.statusCode != null && error.statusCode! >= 500) return 'serverDown';
     switch (error.code) {
       case 'no_server':

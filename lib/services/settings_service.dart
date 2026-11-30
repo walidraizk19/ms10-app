@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,10 +9,10 @@ class SettingsService extends ChangeNotifier {
   /// Built-in primary server; the dart-define overrides it at build time.
   /// Never empty in a shipped build, so the app always has a working server.
   ///
-  /// The primary is the Netlify proxy: netlify.app is reachable from networks
-  /// (Egyptian ISPs) where onrender.com is filtered, and it forwards to the
-  /// same Render server. The raw Render hosts stay as automatic fallbacks.
-  static const String builtInServerUrl = 'https://ms10download.netlify.app';
+  /// The primary is the Render host: netlify.app turned out to be blocked
+  /// wholesale on some networks (verified 2026-11-30), while onrender.com
+  /// reached the same phones. The Netlify proxy stays as the last fallback.
+  static const String builtInServerUrl = 'https://ms10-server.onrender.com';
 
   static const String defaultServerUrl =
       String.fromEnvironment('MS10_SERVER_URL', defaultValue: builtInServerUrl);
@@ -39,10 +40,11 @@ class SettingsService extends ChangeNotifier {
   }
 
   /// Our own backup servers, tried automatically when the primary is down,
-  /// in order. These are the raw Render hosts behind the Netlify proxy.
+  /// in order. The Netlify proxy is last: same server, but its domain is the
+  /// one most likely to be network-blocked.
   static const List<String> fallbackHosts = <String>[
-    'https://ms10-server.onrender.com',
     'https://ms10-server-2.onrender.com',
+    'https://ms10download.netlify.app',
   ];
 
   /// Every known server host, preferred first, no duplicates. A user-saved
@@ -55,6 +57,13 @@ class SettingsService extends ChangeNotifier {
       if (h.isNotEmpty && !hosts.contains(h)) hosts.add(h);
     }
 
+    // On the web, prefer the origin that served the app: every mirror
+    // (Render, Netlify, Pages) then talks to its own /api first with zero
+    // config, and the baked list stays as failover.
+    if (kIsWeb) {
+      final String origin = Uri.base.origin;
+      if (origin.startsWith('http')) add(origin);
+    }
     add(serverUrl);
     add(builtInServerUrl);
     for (final String host in fallbackHosts) {
